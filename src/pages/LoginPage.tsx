@@ -114,10 +114,10 @@ const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          <div className="login-hints">
+          {/* <div className="login-hints">
             <p><strong>Admin:</strong> admin / admin123</p>
             <p><strong>Usuario:</strong> user / user123</p>
-          </div>
+          </div> */}
         </div>
       </main>
     </>

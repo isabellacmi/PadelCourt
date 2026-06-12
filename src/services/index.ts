@@ -100,7 +100,6 @@ export const reservationsService = {
   },
 };
 
-// Public REST API - TheSportsDB (free, no key required)
 export const sportsApiService = {
   getPadelEvents: async (): Promise<SportEvent[]> => {
     const res = await fetch(

@@ -122,7 +122,7 @@ const LandingPage: React.FC = () => {
             </div>
           </section>
 
-          <section className="cta-section" aria-labelledby="cta-title">
+          {/* <section className="cta-section" aria-labelledby="cta-title">
             <h2 id="cta-title">Listo para empezar</h2>
             <p>
               Accede con <code>admin / admin123</code> o <code>user / user123</code>
@@ -130,7 +130,7 @@ const LandingPage: React.FC = () => {
             <Link to="/login" className="btn-primary btn-large">
               Ingresar al Sistema
             </Link>
-          </section>
+          </section> */}
         </main>
 
         <footer className="landing-footer">
