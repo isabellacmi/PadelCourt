@@ -17,27 +17,34 @@ const EventsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('padel');
+  const [searchCount, setSearchCount] = useState(0);
   const [input, setInput] = useState('padel');
 
-  const load = (q: string) => {
-    setLoading(true);
-    setError('');
-    sportsApiService.getSportsByName(q)
+  useEffect(() => {
+    const controller = new AbortController();
+
+    sportsApiService
+      .getSportsByName(query, controller.signal)
       .then((data) => {
         setEvents(data);
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setEvents([]);
         setError('No se pudo conectar con la API de deportes.');
         setLoading(false);
       });
-  };
 
-  useEffect(() => { load(query); }, [query]);
+    return () => controller.abort();
+  }, [query, searchCount]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    setLoading(true);
+    setError('');
     setQuery(input.trim() || 'padel');
+    setSearchCount((c) => c + 1);
   };
 
   return (
