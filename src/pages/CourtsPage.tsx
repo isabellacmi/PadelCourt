@@ -34,20 +34,30 @@ const CourtsPage: React.FC = () => {
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
   const load = useCallback(() => {
-    setLoading(true);
-    courtsService.getAll().then((data) => {
-      setCourts(data);
-      setLoading(false);
-    });
+    courtsService
+      .getAll()
+      .then((data) => {
+        setCourts(data);
+        setLoading(false);
+      })
+      .catch(() => {
+        setLoading(false);
+        setToast({ msg: 'No se pudieron cargar las canchas.', type: 'error' });
+      });
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   const handleCreate = async (data: Omit<Court, 'id'>) => {
-    await courtsService.create(data);
-    load();
-    setShowForm(false);
-    setToast({ msg: 'Cancha creada exitosamente.', type: 'success' });
+    try {
+      await courtsService.create(data);
+      load();
+      setShowForm(false);
+      setToast({ msg: 'Cancha creada exitosamente.', type: 'success' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo crear la cancha.';
+      setToast({ msg: message, type: 'error' });
+    }
   };
 
   const handleEdit = (court: Court) => {
@@ -57,18 +67,28 @@ const CourtsPage: React.FC = () => {
 
   const handleUpdate = async (data: Omit<Court, 'id'>) => {
     if (!editing) return;
-    await courtsService.update(editing.id, data);
-    load();
-    setShowForm(false);
-    setEditing(null);
-    setToast({ msg: 'Cancha actualizada correctamente.', type: 'success' });
+    try {
+      await courtsService.update(editing.id, data);
+      load();
+      setShowForm(false);
+      setEditing(null);
+      setToast({ msg: 'Cancha actualizada correctamente.', type: 'success' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo actualizar la cancha.';
+      setToast({ msg: message, type: 'error' });
+    }
   };
 
   const handleDelete = async (id: number) => {
     if (!confirm('¿Seguro que deseas eliminar esta cancha?')) return;
-    await courtsService.delete(id);
-    load();
-    setToast({ msg: 'Cancha eliminada.', type: 'error' });
+    try {
+      await courtsService.delete(id);
+      load();
+      setToast({ msg: 'Cancha eliminada.', type: 'error' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo eliminar la cancha.';
+      setToast({ msg: message, type: 'error' });
+    }
   };
 
   const filtered = courts.filter(
@@ -134,6 +154,7 @@ const CourtsPage: React.FC = () => {
 
         {showForm && (
           <CourtForm
+            key={editing?.id ?? 'new'}
             court={editing}
             onSubmit={editing ? handleUpdate : handleCreate}
             onClose={() => { setShowForm(false); setEditing(null); }}

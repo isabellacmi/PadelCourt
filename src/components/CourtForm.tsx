@@ -17,31 +17,51 @@ const EMPTY_FORM = {
   description: '',
 };
 
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function getInitialForm(court?: Court | null) {
+  if (!court) return EMPTY_FORM;
+  return {
+    name: court.name,
+    surface: court.surface,
+    capacity: court.capacity,
+    pricePerHour: court.pricePerHour,
+    available: court.available,
+    imageUrl: court.imageUrl,
+    description: court.description,
+  };
+}
+
 const CourtForm: React.FC<CourtFormProps> = ({ court, onSubmit, onClose }) => {
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(() => getInitialForm(court));
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (court) {
-      setForm({
-        name: court.name,
-        surface: court.surface,
-        capacity: court.capacity,
-        pricePerHour: court.pricePerHour,
-        available: court.available,
-        imageUrl: court.imageUrl,
-        description: court.description,
-      });
-    }
-  }, [court]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
-    if (!form.name.trim() || form.name.length < 3) errs.name = 'Nombre mínimo 3 caracteres.';
+    if (form.name.trim().length < 3) errs.name = 'Nombre mínimo 3 caracteres.';
     if (!form.surface.trim()) errs.surface = 'La superficie es obligatoria.';
-    if (form.capacity < 2) errs.capacity = 'Capacidad mínima: 2 jugadores.';
-    if (form.pricePerHour <= 0) errs.pricePerHour = 'El precio debe ser mayor a 0.';
-    if (!form.description.trim() || form.description.length < 10)
+    if (!Number.isFinite(form.capacity) || form.capacity < 2)
+      errs.capacity = 'Capacidad mínima: 2 jugadores.';
+    if (!Number.isFinite(form.pricePerHour) || form.pricePerHour <= 0)
+      errs.pricePerHour = 'El precio debe ser mayor a 0.';
+    if (form.imageUrl.trim() && !isValidHttpUrl(form.imageUrl.trim()))
+      errs.imageUrl = 'Ingresa una URL válida (http:// o https://).';
+    if (form.description.trim().length < 10)
       errs.description = 'Descripción mínima 10 caracteres.';
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -58,11 +78,29 @@ const CourtForm: React.FC<CourtFormProps> = ({ court, onSubmit, onClose }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (validate()) onSubmit(form);
+    if (validate()) {
+      onSubmit({
+        ...form,
+        name: form.name.trim(),
+        surface: form.surface.trim(),
+        imageUrl: form.imageUrl.trim(),
+        description: form.description.trim(),
+      });
+    }
+  };
+
+  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget) onClose();
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="form-title">
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="form-title"
+      onClick={handleOverlayClick}
+    >
       <div className="modal">
         <h2 id="form-title">{court ? 'Editar Cancha' : 'Nueva Cancha'}</h2>
         <form onSubmit={handleSubmit} noValidate>
@@ -101,6 +139,7 @@ const CourtForm: React.FC<CourtFormProps> = ({ court, onSubmit, onClose }) => {
           <div className="form-group">
             <label htmlFor="imageUrl">URL de imagen</label>
             <input id="imageUrl" name="imageUrl" value={form.imageUrl} onChange={handleChange} placeholder="https://..." />
+            {errors.imageUrl && <span className="error" role="alert">{errors.imageUrl}</span>}
           </div>
 
           <div className="form-group">

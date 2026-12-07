@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Court } from '../interfaces';
+import { DEFAULT_COURT_IMAGE } from '../services';
 
 interface CourtCardProps {
   court: Court;
@@ -29,10 +30,16 @@ const CourtCard: React.FC<CourtCardProps> = ({ court, isAdmin, onEdit, onDelete 
   return (
     <article className="court-card" aria-label={`Cancha ${court.name}`}>
       <img
-        src={court.imageUrl}
+        src={court.imageUrl || DEFAULT_COURT_IMAGE}
         alt={`Vista de la cancha ${court.name}`}
         className="court-img"
         loading="lazy"
+        onError={(e) => {
+          const img = e.currentTarget;
+          if (img.src !== DEFAULT_COURT_IMAGE) {
+            img.src = DEFAULT_COURT_IMAGE;
+          }
+        }}
       />
       <div className="court-info">
         <h3 className="court-name">{court.name}</h3>
