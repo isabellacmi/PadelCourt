@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SEOHead from '../components/SEOHead';
@@ -26,10 +26,19 @@ const LoginPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState('');
   const [loading, setLoading] = useState(false);
+  const timeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isAuthenticated) navigate('/dashboard');
+    if (isAuthenticated) navigate('/dashboard', { replace: true });
   }, [isAuthenticated, navigate]);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current !== null) {
+        window.clearTimeout(timeoutRef.current);
+      }
+    };
+  }, []);
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
@@ -44,14 +53,15 @@ const LoginPage: React.FC = () => {
     setServerError('');
     if (!validate()) return;
     setLoading(true);
-    setTimeout(() => {
+    timeoutRef.current = window.setTimeout(() => {
       const ok = login(form.username, form.password);
       if (ok) {
-        navigate('/dashboard');
+        navigate('/dashboard', { replace: true });
       } else {
         setServerError('Usuario o contraseña incorrectos.');
       }
       setLoading(false);
+      timeoutRef.current = null;
     }, 600);
   };
 

@@ -30,8 +30,10 @@ export interface Reservation {
   totalPrice: number;
 }
 
+export type AuthUser = Omit<User, 'password'>;
+
 export interface AuthContextType {
-  user: User | null;
+  user: AuthUser | null;
   login: (username: string, password: string) => boolean;
   logout: () => void;
   isAuthenticated: boolean;
