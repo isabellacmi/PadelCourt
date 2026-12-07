@@ -1,7 +1,11 @@
 import type { Court, Reservation, SportEvent } from '../interfaces';
+import { findConflictingReservation } from '../utils/reservations';
 
 const COURTS_KEY = 'padel_courts';
 const RESERVATIONS_KEY = 'padel_reservations';
+
+export const DEFAULT_COURT_IMAGE =
+  'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?w=400';
 
 const DEFAULT_COURTS: Court[] = [
   {
@@ -11,7 +15,7 @@ const DEFAULT_COURTS: Court[] = [
     capacity: 4,
     pricePerHour: 80,
     available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?w=400',
+    imageUrl: DEFAULT_COURT_IMAGE,
     description: 'Cancha profesional con pared de cristal y techo semi-abierto.',
   },
   {
@@ -36,17 +40,45 @@ const DEFAULT_COURTS: Court[] = [
   },
 ];
 
+function readStorageArray<T>(key: string, fallback: T[]): T[] {
+  try {
+    const stored = localStorage.getItem(key);
+    if (!stored) return fallback;
+    const parsed = JSON.parse(stored);
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage<T>(key: string, value: T): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
 function getCourts(): Court[] {
   const stored = localStorage.getItem(COURTS_KEY);
   if (!stored) {
-    localStorage.setItem(COURTS_KEY, JSON.stringify(DEFAULT_COURTS));
-    return DEFAULT_COURTS;
+    writeStorage(COURTS_KEY, DEFAULT_COURTS);
+    return [...DEFAULT_COURTS];
   }
-  return JSON.parse(stored);
+  const parsed = readStorageArray<Court>(COURTS_KEY, []);
+  if (parsed.length === 0 && stored !== '[]') {
+    writeStorage(COURTS_KEY, DEFAULT_COURTS);
+    return [...DEFAULT_COURTS];
+  }
+  return parsed;
 }
 
 function saveCourts(courts: Court[]): void {
-  localStorage.setItem(COURTS_KEY, JSON.stringify(courts));
+  writeStorage(COURTS_KEY, courts);
+}
+
+function getReservations(): Reservation[] {
+  return readStorageArray<Reservation>(RESERVATIONS_KEY, []);
+}
+
+function saveReservations(reservations: Reservation[]): void {
+  writeStorage(RESERVATIONS_KEY, reservations);
 }
 
 export const courtsService = {
@@ -57,7 +89,11 @@ export const courtsService = {
 
   create: (court: Omit<Court, 'id'>): Promise<Court> => {
     const courts = getCourts();
-    const newCourt: Court = { ...court, id: Date.now() };
+    const newCourt: Court = {
+      ...court,
+      imageUrl: court.imageUrl.trim() || DEFAULT_COURT_IMAGE,
+      id: Date.now(),
+    };
     saveCourts([...courts, newCourt]);
     return Promise.resolve(newCourt);
   },
@@ -65,10 +101,33 @@ export const courtsService = {
   update: (id: number, data: Partial<Court>): Promise<Court> => {
     const courts = getCourts();
     const idx = courts.findIndex((c) => c.id === id);
-    if (idx === -1) throw new Error('Court not found');
-    courts[idx] = { ...courts[idx], ...data };
+    if (idx === -1) return Promise.reject(new Error('Cancha no encontrada.'));
+
+    const updated: Court = {
+      ...courts[idx],
+      ...data,
+      imageUrl:
+        data.imageUrl !== undefined
+          ? data.imageUrl.trim() || DEFAULT_COURT_IMAGE
+          : courts[idx].imageUrl,
+    };
+    courts[idx] = updated;
     saveCourts(courts);
-    return Promise.resolve(courts[idx]);
+
+    if (data.name) {
+      const reservations = getReservations();
+      let changed = false;
+      const synced = reservations.map((r) => {
+        if (r.courtId === id && r.courtName !== updated.name) {
+          changed = true;
+          return { ...r, courtName: updated.name };
+        }
+        return r;
+      });
+      if (changed) saveReservations(synced);
+    }
+
+    return Promise.resolve(updated);
   },
 
   delete: (id: number): Promise<void> => {
@@ -79,40 +138,70 @@ export const courtsService = {
 };
 
 export const reservationsService = {
-  getAll: (): Promise<Reservation[]> => {
-    const stored = localStorage.getItem(RESERVATIONS_KEY);
-    return Promise.resolve(stored ? JSON.parse(stored) : []);
-  },
+  getAll: (): Promise<Reservation[]> => Promise.resolve(getReservations()),
 
   create: (res: Omit<Reservation, 'id'>): Promise<Reservation> => {
-    const stored = localStorage.getItem(RESERVATIONS_KEY);
-    const all: Reservation[] = stored ? JSON.parse(stored) : [];
+    const court = getCourts().find((c) => c.id === res.courtId);
+    if (!court || !court.available) {
+      return Promise.reject(new Error('La cancha seleccionada no está disponible.'));
+    }
+
+    const all = getReservations();
+    const conflict = findConflictingReservation(
+      all,
+      res.courtId,
+      res.date,
+      res.startTime,
+      res.endTime
+    );
+    if (conflict) {
+      return Promise.reject(
+        new Error(
+          `La cancha ya está reservada de ${conflict.startTime} a ${conflict.endTime} en esa fecha.`
+        )
+      );
+    }
+
     const newRes: Reservation = { ...res, id: Date.now() };
-    localStorage.setItem(RESERVATIONS_KEY, JSON.stringify([...all, newRes]));
+    saveReservations([...all, newRes]);
     return Promise.resolve(newRes);
   },
 
+  cancel: (id: number): Promise<Reservation> => {
+    const all = getReservations();
+    const idx = all.findIndex((r) => r.id === id);
+    if (idx === -1) return Promise.reject(new Error('Reserva no encontrada.'));
+
+    const updated: Reservation = { ...all[idx], status: 'cancelled' };
+    all[idx] = updated;
+    saveReservations(all);
+    return Promise.resolve(updated);
+  },
+
   delete: (id: number): Promise<void> => {
-    const stored = localStorage.getItem(RESERVATIONS_KEY);
-    const all: Reservation[] = stored ? JSON.parse(stored) : [];
-    localStorage.setItem(RESERVATIONS_KEY, JSON.stringify(all.filter((r) => r.id !== id)));
+    const all = getReservations();
+    saveReservations(all.filter((r) => r.id !== id));
     return Promise.resolve();
   },
 };
 
 export const sportsApiService = {
-  getPadelEvents: async (): Promise<SportEvent[]> => {
+  getPadelEvents: async (signal?: AbortSignal): Promise<SportEvent[]> => {
     const res = await fetch(
-      'https://www.thesportsdb.com/api/v1/json/3/searchevents.php?e=padel'
+      'https://www.thesportsdb.com/api/v1/json/3/searchevents.php?e=padel',
+      { signal }
     );
+    if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
     const data = await res.json();
     return data.event || [];
   },
 
-  getSportsByName: async (sport: string): Promise<SportEvent[]> => {
+  getSportsByName: async (sport: string, signal?: AbortSignal): Promise<SportEvent[]> => {
     const res = await fetch(
-      `https://www.thesportsdb.com/api/v1/json/3/searchevents.php?e=${encodeURIComponent(sport)}`
+      `https://www.thesportsdb.com/api/v1/json/3/searchevents.php?e=${encodeURIComponent(sport)}`,
+      { signal }
     );
+    if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
     const data = await res.json();
     return data.event || [];
   },

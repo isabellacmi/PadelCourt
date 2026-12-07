@@ -5,6 +5,12 @@ import Toast from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { courtsService, reservationsService } from '../services';
 import type { Court, Reservation } from '../interfaces';
+import {
+  RESERVATION_STATUS_LABELS,
+  findConflictingReservation,
+  getLocalCurrentTime,
+  getLocalTodayISO,
+} from '../utils/reservations';
 
 const IconTrash = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -24,6 +30,8 @@ const ReservationsPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
+  const today = getLocalTodayISO();
+
   const load = useCallback(() => {
     courtsService.getAll().then(setCourts);
     reservationsService.getAll().then(setReservations);
@@ -33,12 +41,46 @@ const ReservationsPage: React.FC = () => {
 
   const validate = () => {
     const errs: Record<string, string> = {};
+    const currentToday = getLocalTodayISO();
+
     if (!form.courtId) errs.courtId = 'Selecciona una cancha.';
-    if (!form.date) errs.date = 'La fecha es obligatoria.';
-    if (!form.startTime) errs.startTime = 'La hora de inicio es obligatoria.';
-    if (!form.endTime) errs.endTime = 'La hora de fin es obligatoria.';
-    if (form.startTime && form.endTime && form.startTime >= form.endTime)
+    if (!form.date) {
+      errs.date = 'La fecha es obligatoria.';
+    } else if (form.date < currentToday) {
+      errs.date = 'No puedes reservar en una fecha pasada.';
+    }
+
+    if (!form.startTime) {
+      errs.startTime = 'La hora de inicio es obligatoria.';
+    } else if (form.date === currentToday && form.startTime < getLocalCurrentTime()) {
+      errs.startTime = 'La hora de inicio no puede estar en el pasado.';
+    }
+
+    if (!form.endTime) {
+      errs.endTime = 'La hora de fin es obligatoria.';
+    } else if (form.startTime && form.startTime >= form.endTime) {
       errs.endTime = 'La hora de fin debe ser posterior al inicio.';
+    }
+
+    if (
+      Object.keys(errs).length === 0 &&
+      form.courtId &&
+      form.date &&
+      form.startTime &&
+      form.endTime
+    ) {
+      const conflict = findConflictingReservation(
+        reservations,
+        Number(form.courtId),
+        form.date,
+        form.startTime,
+        form.endTime
+      );
+      if (conflict) {
+        errs.endTime = `Ya existe una reserva en esa cancha de ${conflict.startTime} a ${conflict.endTime}.`;
+      }
+    }
+
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -57,30 +99,47 @@ const ReservationsPage: React.FC = () => {
     const court = courts.find((c) => c.id === Number(form.courtId));
     if (!court) return;
     const total = calcPrice(form.startTime, form.endTime, court.pricePerHour);
-    await reservationsService.create({
-      courtId: court.id,
-      courtName: court.name,
-      userId: user.id,
-      userName: user.name,
-      date: form.date,
-      startTime: form.startTime,
-      endTime: form.endTime,
-      status: 'confirmed',
-      totalPrice: total,
-    });
-    load();
-    setForm({ courtId: '', date: '', startTime: '', endTime: '' });
-    setToast({ msg: `Reserva creada. Total: Bs. ${total.toFixed(2)}`, type: 'success' });
+    try {
+      await reservationsService.create({
+        courtId: court.id,
+        courtName: court.name,
+        userId: user.id,
+        userName: user.name,
+        date: form.date,
+        startTime: form.startTime,
+        endTime: form.endTime,
+        status: 'confirmed',
+        totalPrice: total,
+      });
+      load();
+      setForm({ courtId: '', date: '', startTime: '', endTime: '' });
+      setErrors({});
+      setToast({ msg: `Reserva creada. Total: Bs. ${total.toFixed(2)}`, type: 'success' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo crear la reserva.';
+      setToast({ msg: message, type: 'error' });
+    }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleCancel = async (reservation: Reservation) => {
+    if (!isAdmin && reservation.userId !== user?.id) return;
+    if (reservation.status === 'cancelled') return;
     if (!confirm('¿Cancelar esta reserva?')) return;
-    await reservationsService.delete(id);
-    load();
-    setToast({ msg: 'Reserva cancelada.', type: 'error' });
+    try {
+      await reservationsService.cancel(reservation.id);
+      load();
+      setToast({ msg: 'Reserva cancelada.', type: 'error' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo cancelar la reserva.';
+      setToast({ msg: message, type: 'error' });
+    }
   };
 
   const visible = isAdmin ? reservations : reservations.filter((r) => r.userId === user?.id);
+  const selectedCourt = courts.find((c) => c.id === Number(form.courtId));
+  const estimatedPrice = selectedCourt
+    ? calcPrice(form.startTime, form.endTime, selectedCourt.pricePerHour)
+    : 0;
 
   return (
     <>
@@ -111,7 +170,7 @@ const ReservationsPage: React.FC = () => {
                 <label htmlFor="res-date">Fecha *</label>
                 <input
                   id="res-date" type="date" value={form.date}
-                  min={new Date().toISOString().split('T')[0]}
+                  min={today}
                   onChange={(e) => setForm({ ...form, date: e.target.value })}
                 />
                 {errors.date && <span className="error" role="alert">{errors.date}</span>}
@@ -130,9 +189,9 @@ const ReservationsPage: React.FC = () => {
               </div>
             </div>
 
-            {form.courtId && form.startTime && form.endTime && (
+            {estimatedPrice > 0 && (
               <p className="price-preview">
-                Total estimado: <strong>Bs. {calcPrice(form.startTime, form.endTime, courts.find(c => c.id === Number(form.courtId))?.pricePerHour || 0).toFixed(2)}</strong>
+                Total estimado: <strong>Bs. {estimatedPrice.toFixed(2)}</strong>
               </p>
             )}
 
@@ -155,7 +214,7 @@ const ReservationsPage: React.FC = () => {
                     <th scope="col">Horario</th>
                     <th scope="col">Total</th>
                     <th scope="col">Estado</th>
-                    {isAdmin && <th scope="col">Acciones</th>}
+                    <th scope="col">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -166,14 +225,24 @@ const ReservationsPage: React.FC = () => {
                       <td>{r.date}</td>
                       <td>{r.startTime} - {r.endTime}</td>
                       <td>Bs. {r.totalPrice.toFixed(2)}</td>
-                      <td><span className={`status-badge ${r.status}`}>{r.status}</span></td>
-                      {isAdmin && (
-                        <td>
-                          <button className="btn-delete btn-sm" onClick={() => handleDelete(r.id)} aria-label="Cancelar reserva">
+                      <td>
+                        <span className={`status-badge ${r.status}`}>
+                          {RESERVATION_STATUS_LABELS[r.status]}
+                        </span>
+                      </td>
+                      <td>
+                        {r.status !== 'cancelled' && (isAdmin || r.userId === user?.id) ? (
+                          <button
+                            className="btn-delete btn-sm"
+                            onClick={() => handleCancel(r)}
+                            aria-label={`Cancelar reserva de ${r.courtName}`}
+                          >
                             <IconTrash /> Cancelar
                           </button>
-                        </td>
-                      )}
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
