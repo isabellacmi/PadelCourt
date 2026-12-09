@@ -1,23 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import {
+  IconCalendar,
+  IconClose,
+  IconCourt,
+  IconDashboard,
+  IconGlobe,
+  IconLogout,
+  IconMenu,
+  IconRacket,
+} from './Icons';
 
-const IconRacket = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="10" cy="10" r="7"/>
-    <line x1="15" y1="15" x2="21" y2="21"/>
-    <line x1="7" y1="10" x2="13" y2="10"/>
-    <line x1="10" y1="7" x2="10" y2="13"/>
-  </svg>
-);
-
-const IconMenu = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="3" y1="6" x2="21" y2="6"/>
-    <line x1="3" y1="12" x2="21" y2="12"/>
-    <line x1="3" y1="18" x2="21" y2="18"/>
-  </svg>
-);
+function getInitials(name?: string): string {
+  if (!name) return 'U';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 const Navbar: React.FC = () => {
   const { user, logout, isAuthenticated } = useAuth();
@@ -25,7 +25,17 @@ const Navbar: React.FC = () => {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [menuOpen]);
+
   const handleLogout = () => {
+    setMenuOpen(false);
     logout();
     navigate('/');
   };
@@ -34,42 +44,73 @@ const Navbar: React.FC = () => {
 
   if (!isAuthenticated) return null;
 
+  const navItems = [
+    { path: '/dashboard', label: 'Dashboard', Icon: IconDashboard },
+    { path: '/courts', label: 'Canchas', Icon: IconCourt },
+    { path: '/reservations', label: 'Reservas', Icon: IconCalendar },
+    { path: '/events', label: 'Eventos', Icon: IconGlobe },
+  ];
+
+  const initials = getInitials(user?.name);
+  const roleLabel = user?.role === 'admin' ? 'Admin' : 'Usuario';
+
   return (
     <nav className="navbar" role="navigation" aria-label="Navegación principal">
       <div className="navbar-brand">
         <Link to="/dashboard" className="navbar-logo">
-          <IconRacket />
+          <IconRacket size={22} />
           PadelCourt
         </Link>
       </div>
 
       <button
+        type="button"
         className="navbar-burger"
-        aria-label="Abrir menú"
-        onClick={() => setMenuOpen(!menuOpen)}
+        aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'}
+        aria-expanded={menuOpen}
+        aria-controls="main-nav-menu"
+        onClick={() => setMenuOpen((prev) => !prev)}
       >
-        <IconMenu />
+        {menuOpen ? <IconClose size={22} /> : <IconMenu size={22} />}
       </button>
 
-      <div className={`navbar-menu ${menuOpen ? 'open' : ''}`}>
-        <Link to="/dashboard" className={`nav-link ${isActive('/dashboard') ? 'active' : ''}`} onClick={() => setMenuOpen(false)}>
-          Dashboard
-        </Link>
-        <Link to="/courts" className={`nav-link ${isActive('/courts') ? 'active' : ''}`} onClick={() => setMenuOpen(false)}>
-          Canchas
-        </Link>
-        <Link to="/reservations" className={`nav-link ${isActive('/reservations') ? 'active' : ''}`} onClick={() => setMenuOpen(false)}>
-          Reservas
-        </Link>
-        <Link to="/events" className={`nav-link ${isActive('/events') ? 'active' : ''}`} onClick={() => setMenuOpen(false)}>
-          Eventos
-        </Link>
+      <div id="main-nav-menu" className={`navbar-menu ${menuOpen ? 'open' : ''}`}>
+        {navItems.map(({ path, label, Icon }) => (
+          <Link
+            key={path}
+            to={path}
+            className={`nav-link ${isActive(path) ? 'active' : ''}`}
+            aria-current={isActive(path) ? 'page' : undefined}
+            onClick={() => setMenuOpen(false)}
+          >
+            <Icon size={16} />
+            {label}
+          </Link>
+        ))}
+
+        <div className="navbar-mobile-footer">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span className="user-avatar" aria-hidden="true">{initials}</span>
+            <div className="navbar-user-meta">
+              <span className="user-name">{user?.name}</span>
+              <span className={`role-badge ${user?.role}`}>{roleLabel}</span>
+            </div>
+          </div>
+          <button type="button" className="btn-logout" onClick={handleLogout} aria-label="Cerrar sesión">
+            <IconLogout size={15} />
+            Salir
+          </button>
+        </div>
       </div>
 
       <div className="navbar-user">
-        <span className={`role-badge ${user?.role}`}>{user?.role === 'admin' ? 'Admin' : 'Usuario'}</span>
-        <span className="user-name">{user?.name}</span>
-        <button className="btn-logout" onClick={handleLogout} aria-label="Cerrar sesión">
+        <span className="user-avatar" aria-hidden="true">{initials}</span>
+        <div className="navbar-user-meta">
+          <span className="user-name">{user?.name}</span>
+        </div>
+        <span className={`role-badge ${user?.role}`}>{roleLabel}</span>
+        <button type="button" className="btn-logout" onClick={handleLogout} aria-label="Cerrar sesión">
+          <IconLogout size={15} />
           Salir
         </button>
       </div>
