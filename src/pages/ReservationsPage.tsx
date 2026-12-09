@@ -1,36 +1,54 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import SEOHead from '../components/SEOHead';
+import ConfirmModal from '../components/ConfirmModal';
 import Toast from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { courtsService, reservationsService } from '../services';
 import type { Court, Reservation } from '../interfaces';
 import {
   RESERVATION_STATUS_LABELS,
+  addMinutesToTime,
   findConflictingReservation,
+  formatDisplayDate,
+  formatDuration,
   getLocalCurrentTime,
   getLocalTodayISO,
 } from '../utils/reservations';
+import {
+  IconCalendar,
+  IconCheckCircle,
+  IconClock,
+  IconTrash,
+} from '../components/Icons';
 
-const IconTrash = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="3 6 5 6 21 6"/>
-    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-    <path d="M10 11v6"/><path d="M14 11v6"/>
-    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-  </svg>
-);
+type StatusFilter = 'all' | 'confirmed' | 'cancelled';
+
+const DURATION_OPTIONS = [
+  { label: '1 hora', minutes: 60 },
+  { label: '1h 30m', minutes: 90 },
+  { label: '2 horas', minutes: 120 },
+];
 
 const ReservationsPage: React.FC = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const [searchParams] = useSearchParams();
+  const today = getLocalTodayISO();
+
   const [courts, setCourts] = useState<Court[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [form, setForm] = useState({ courtId: '', date: '', startTime: '', endTime: '' });
+  const [form, setForm] = useState(() => ({
+    courtId: searchParams.get('courtId') || '',
+    date: today,
+    startTime: '',
+    endTime: '',
+  }));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [reservationToCancel, setReservationToCancel] = useState<Reservation | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
-
-  const today = getLocalTodayISO();
 
   const load = useCallback(() => {
     courtsService.getAll().then(setCourts);
@@ -39,11 +57,32 @@ const ReservationsPage: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
+  const updateField = (field: keyof typeof form, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const applyDuration = (minutes: number) => {
+    if (!form.startTime) return;
+    const computedEnd = addMinutesToTime(form.startTime, minutes);
+    if (computedEnd) {
+      updateField('endTime', computedEnd);
+    }
+  };
+
   const validate = () => {
     const errs: Record<string, string> = {};
     const currentToday = getLocalTodayISO();
 
-    if (!form.courtId) errs.courtId = 'Selecciona una cancha.';
+    if (!form.courtId || !availableCourts.some((c) => c.id === Number(form.courtId))) {
+      errs.courtId = 'Selecciona una cancha disponible.';
+    }
     if (!form.date) {
       errs.date = 'La fecha es obligatoria.';
     } else if (form.date < currentToday) {
@@ -112,34 +151,68 @@ const ReservationsPage: React.FC = () => {
         totalPrice: total,
       });
       load();
-      setForm({ courtId: '', date: '', startTime: '', endTime: '' });
+      setForm({ courtId: '', date: today, startTime: '', endTime: '' });
       setErrors({});
-      setToast({ msg: `Reserva creada. Total: Bs. ${total.toFixed(2)}`, type: 'success' });
+      setToast({ msg: `Reserva confirmada. Total: Bs. ${total.toFixed(2)}`, type: 'success' });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo crear la reserva.';
       setToast({ msg: message, type: 'error' });
     }
   };
 
-  const handleCancel = async (reservation: Reservation) => {
-    if (!isAdmin && reservation.userId !== user?.id) return;
-    if (reservation.status === 'cancelled') return;
-    if (!confirm('¿Cancelar esta reserva?')) return;
+  const confirmCancel = async () => {
+    if (!reservationToCancel) return;
     try {
-      await reservationsService.cancel(reservation.id);
+      await reservationsService.cancel(reservationToCancel.id);
       load();
-      setToast({ msg: 'Reserva cancelada.', type: 'error' });
+      setToast({ msg: 'Reserva cancelada correctamente.', type: 'error' });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo cancelar la reserva.';
       setToast({ msg: message, type: 'error' });
+    } finally {
+      setReservationToCancel(null);
     }
   };
 
-  const visible = isAdmin ? reservations : reservations.filter((r) => r.userId === user?.id);
-  const selectedCourt = courts.find((c) => c.id === Number(form.courtId));
+  const availableCourts = useMemo(() => courts.filter((c) => c.available), [courts]);
+
+  const occupiedSlots = useMemo(() => {
+    if (!form.courtId || !form.date) return [];
+    const targetCourtId = Number(form.courtId);
+    return reservations
+      .filter(
+        (r) =>
+          r.courtId === targetCourtId &&
+          r.date === form.date &&
+          r.status !== 'cancelled'
+      )
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [reservations, form.courtId, form.date]);
+
+  const visible = useMemo(() => {
+    const scoped = isAdmin ? reservations : reservations.filter((r) => r.userId === user?.id);
+    return [...scoped].reverse();
+  }, [isAdmin, reservations, user?.id]);
+
+  const statusCounts = useMemo(
+    () => ({
+      all: visible.length,
+      confirmed: visible.filter((r) => r.status === 'confirmed').length,
+      cancelled: visible.filter((r) => r.status === 'cancelled').length,
+    }),
+    [visible]
+  );
+
+  const filteredReservations = useMemo(() => {
+    if (statusFilter === 'all') return visible;
+    return visible.filter((r) => r.status === statusFilter);
+  }, [visible, statusFilter]);
+
+  const selectedCourt = availableCourts.find((c) => c.id === Number(form.courtId));
   const estimatedPrice = selectedCourt
     ? calcPrice(form.startTime, form.endTime, selectedCourt.pricePerHour)
     : 0;
+  const durationLabel = formatDuration(form.startTime, form.endTime);
 
   return (
     <>
@@ -148,19 +221,36 @@ const ReservationsPage: React.FC = () => {
 
       <main className="page-content" aria-labelledby="res-title">
         <div className="page-header">
-          <h1 id="res-title">Reservas</h1>
+          <div className="page-header-copy">
+            <span className="page-eyebrow">Agenda y horarios</span>
+            <h1 id="res-title">Reservas</h1>
+            <p className="page-subtitle">
+              Agenda una pista disponible con verificación automática de horarios ocupados.
+            </p>
+          </div>
         </div>
 
         <section aria-labelledby="new-res-title" className="reservation-form-section">
           <h2 id="new-res-title">Nueva Reserva</h2>
+          <p className="reservation-form-lead">
+            Elige cancha, fecha y hora de inicio; puedes usar los accesos rápidos de duración.
+          </p>
+
           <form onSubmit={handleSubmit} className="reservation-form" noValidate aria-label="Formulario de nueva reserva">
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="courtId">Cancha *</label>
-                <select id="courtId" value={form.courtId} onChange={(e) => setForm({ ...form, courtId: e.target.value })}>
+                <select
+                  id="courtId"
+                  className={errors.courtId ? 'input-error' : undefined}
+                  value={selectedCourt ? String(selectedCourt.id) : ''}
+                  onChange={(e) => updateField('courtId', e.target.value)}
+                >
                   <option value="">Seleccionar cancha...</option>
-                  {courts.filter((c) => c.available).map((c) => (
-                    <option key={c.id} value={c.id}>{c.name} — Bs. {c.pricePerHour}/hr</option>
+                  {availableCourts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} — Bs. {c.pricePerHour}/hr ({c.surface})
+                    </option>
                   ))}
                 </select>
                 {errors.courtId && <span className="error" role="alert">{errors.courtId}</span>}
@@ -169,40 +259,165 @@ const ReservationsPage: React.FC = () => {
               <div className="form-group">
                 <label htmlFor="res-date">Fecha *</label>
                 <input
-                  id="res-date" type="date" value={form.date}
+                  id="res-date"
+                  type="date"
+                  className={errors.date ? 'input-error' : undefined}
+                  value={form.date}
                   min={today}
-                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  onChange={(e) => updateField('date', e.target.value)}
                 />
                 {errors.date && <span className="error" role="alert">{errors.date}</span>}
               </div>
 
               <div className="form-group">
                 <label htmlFor="startTime">Hora inicio *</label>
-                <input id="startTime" type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} />
+                <input
+                  id="startTime"
+                  type="time"
+                  className={errors.startTime ? 'input-error' : undefined}
+                  value={form.startTime}
+                  onChange={(e) => updateField('startTime', e.target.value)}
+                />
                 {errors.startTime && <span className="error" role="alert">{errors.startTime}</span>}
               </div>
 
               <div className="form-group">
                 <label htmlFor="endTime">Hora fin *</label>
-                <input id="endTime" type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
+                <input
+                  id="endTime"
+                  type="time"
+                  className={errors.endTime ? 'input-error' : undefined}
+                  value={form.endTime}
+                  onChange={(e) => updateField('endTime', e.target.value)}
+                />
                 {errors.endTime && <span className="error" role="alert">{errors.endTime}</span>}
               </div>
             </div>
 
-            {estimatedPrice > 0 && (
-              <p className="price-preview">
-                Total estimado: <strong>Bs. {estimatedPrice.toFixed(2)}</strong>
-              </p>
+            {form.startTime && (
+              <div className="quick-duration-bar" role="group" aria-label="Duración rápida">
+                <span className="quick-duration-label">Duración rápida:</span>
+                {DURATION_OPTIONS.map((opt) => {
+                  const targetEnd = addMinutesToTime(form.startTime, opt.minutes);
+                  const isSelected = targetEnd === form.endTime;
+                  return (
+                    <button
+                      key={opt.minutes}
+                      type="button"
+                      className={`chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => applyDuration(opt.minutes)}
+                    >
+                      <IconClock size={13} />
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             )}
 
-            <button type="submit" className="btn-primary">Confirmar Reserva</button>
+            {selectedCourt && form.date && (
+              <div className="slots-panel" aria-live="polite">
+                <div className="slots-panel-header">
+                  <IconCalendar size={15} />
+                  <span>
+                    Disponibilidad de {selectedCourt.name} el {formatDisplayDate(form.date)}
+                  </span>
+                </div>
+                {occupiedSlots.length > 0 ? (
+                  <div className="slots-list">
+                    {occupiedSlots.map((slot) => (
+                      <span key={slot.id} className="slot-pill">
+                        <IconClock size={12} />
+                        Ocupado: {slot.startTime} – {slot.endTime}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="slots-free-msg">
+                    <IconCheckCircle size={15} />
+                    Sin horarios ocupados ese día — pista completamente libre.
+                  </span>
+                )}
+              </div>
+            )}
+
+            {estimatedPrice > 0 && selectedCourt && (
+              <div className="price-summary" aria-live="polite">
+                <div className="price-summary-details">
+                  <strong>{selectedCourt.name}</strong>
+                  <span>
+                    {form.date ? `${formatDisplayDate(form.date)} · ` : ''}
+                    {form.startTime} – {form.endTime} ({durationLabel}) · Bs. {selectedCourt.pricePerHour}/hr
+                  </span>
+                </div>
+                <div className="price-summary-total">
+                  Bs. {estimatedPrice.toFixed(2)}
+                </div>
+              </div>
+            )}
+
+            <button type="submit" className="btn-primary">
+              <IconCheckCircle size={16} />
+              Confirmar Reserva
+            </button>
           </form>
         </section>
 
         <section aria-labelledby="list-title">
-          <h2 id="list-title">{isAdmin ? 'Todas las Reservas' : 'Mis Reservas'}</h2>
-          {visible.length === 0 ? (
-            <p className="empty-state">No hay reservas registradas.</p>
+          <div className="section-header">
+            <h2 id="list-title">{isAdmin ? 'Todas las Reservas' : 'Mis Reservas'}</h2>
+            {visible.length > 0 && (
+              <div className="filter-chips" role="group" aria-label="Filtrar reservas por estado">
+                <button
+                  type="button"
+                  className={`chip ${statusFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setStatusFilter('all')}
+                >
+                  Todas <span className="chip-count">{statusCounts.all}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${statusFilter === 'confirmed' ? 'active' : ''}`}
+                  onClick={() => setStatusFilter('confirmed')}
+                >
+                  Confirmadas <span className="chip-count">{statusCounts.confirmed}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${statusFilter === 'cancelled' ? 'active' : ''}`}
+                  onClick={() => setStatusFilter('cancelled')}
+                >
+                  Canceladas <span className="chip-count">{statusCounts.cancelled}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {filteredReservations.length === 0 ? (
+            <div className="empty-state-box">
+              <div className="empty-state-icon">
+                <IconCalendar size={26} />
+              </div>
+              <h3>
+                {visible.length === 0
+                  ? 'No hay reservas registradas'
+                  : 'No hay reservas en esta categoría'}
+              </h3>
+              <p>
+                {visible.length === 0
+                  ? 'Completa el formulario superior para agendar tu primera pista.'
+                  : 'Cambia el filtro de estado para consultar el resto de tus reservas.'}
+              </p>
+              {statusFilter !== 'all' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setStatusFilter('all')}
+                >
+                  Ver todas las reservas
+                </button>
+              )}
+            </div>
           ) : (
             <div className="table-responsive">
               <table aria-label="Tabla de reservas">
@@ -218,13 +433,13 @@ const ReservationsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map((r) => (
+                  {filteredReservations.map((r) => (
                     <tr key={r.id}>
-                      <td>{r.courtName}</td>
+                      <td className="cell-strong">{r.courtName}</td>
                       {isAdmin && <td>{r.userName}</td>}
-                      <td>{r.date}</td>
-                      <td>{r.startTime} - {r.endTime}</td>
-                      <td>Bs. {r.totalPrice.toFixed(2)}</td>
+                      <td>{formatDisplayDate(r.date)}</td>
+                      <td className="cell-muted">{r.startTime} - {r.endTime}</td>
+                      <td className="cell-strong">Bs. {r.totalPrice.toFixed(2)}</td>
                       <td>
                         <span className={`status-badge ${r.status}`}>
                           {RESERVATION_STATUS_LABELS[r.status]}
@@ -233,14 +448,15 @@ const ReservationsPage: React.FC = () => {
                       <td>
                         {r.status !== 'cancelled' && (isAdmin || r.userId === user?.id) ? (
                           <button
+                            type="button"
                             className="btn-delete btn-sm"
-                            onClick={() => handleCancel(r)}
+                            onClick={() => setReservationToCancel(r)}
                             aria-label={`Cancelar reserva de ${r.courtName}`}
                           >
-                            <IconTrash /> Cancelar
+                            <IconTrash size={13} /> Cancelar
                           </button>
                         ) : (
-                          <span>—</span>
+                          <span className="cell-muted">—</span>
                         )}
                       </td>
                     </tr>
@@ -250,6 +466,16 @@ const ReservationsPage: React.FC = () => {
             </div>
           )}
         </section>
+
+        {reservationToCancel && (
+          <ConfirmModal
+            title="¿Cancelar esta reserva?"
+            description={`Se cancelará la reserva de ${reservationToCancel.courtName} el ${formatDisplayDate(reservationToCancel.date)} de ${reservationToCancel.startTime} a ${reservationToCancel.endTime}. El horario volverá a quedar libre.`}
+            confirmLabel="Sí, cancelar reserva"
+            onConfirm={confirmCancel}
+            onCancel={() => setReservationToCancel(null)}
+          />
+        )}
 
         {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
       </main>
