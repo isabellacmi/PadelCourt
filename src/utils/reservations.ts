@@ -45,3 +45,39 @@ export function findConflictingReservation(
       hasTimeOverlap(startTime, endTime, r.startTime, r.endTime)
   );
 }
+
+export function formatDisplayDate(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const [year, month, day] = parts;
+  const date = new Date(year, month - 1, day);
+  return new Intl.DateTimeFormat('es-BO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function formatDuration(start: string, end: string): string {
+  if (!start || !end) return '';
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  const totalMinutes = eh * 60 + em - (sh * 60 + sm);
+  if (totalMinutes <= 0) return '';
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours === 0) return `${mins} min`;
+  if (mins === 0) return `${hours} ${hours === 1 ? 'hora' : 'horas'}`;
+  return `${hours}h ${mins}min`;
+}
+
+export function addMinutesToTime(time: string, minutesToAdd: number): string | null {
+  if (!time) return null;
+  const [h, m] = time.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  const total = h * 60 + m + minutesToAdd;
+  if (total >= 24 * 60) return '23:59';
+  const nextH = String(Math.floor(total / 60)).padStart(2, '0');
+  const nextM = String(total % 60).padStart(2, '0');
+  return `${nextH}:${nextM}`;
+}
